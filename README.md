@@ -15,6 +15,10 @@ give the XC potential, which is passed to PySCF as a custom `get_veff`. Two vari
 | **CFX** | `0.0` (default) | B03 exchange hole in the correlation factor |
 | **CFXmix** | `0.2` | 20 % of the normalized Becke–Roussel hole curvature mixed into Q |
 
+## Project history
+
+Developed from May 2025 to October 2026 in Prof. Matthias Ernzerhof's group (Université de Montréal), during J.-B. Deville-Stoetzel's research internships and MSc. The code was kept locally, without version control, until it was published here in November 2026. The AI assistant Claude was used to help find exact closed forms for expressions that had previously been fitted, and to review the code. This README was edited with Claude's help.
+
 ## Requirements
 
 Python 3.10, PySCF 2.14, JAX 0.6.2 (CPU, double precision), NumPy, attrs, matplotlib. Linux or
