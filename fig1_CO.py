@@ -1,5 +1,5 @@
 """
-Figure 1 of the paper: the CO molecule along the bond axis, in the layout of Figure 1 of
+Figure 2 of the paper: the CO molecule along the bond axis, in the layout of Figure 1 of
 Roy, Cuierrier and Ernzerhof 2023 (J. Phys. Chem. A 127, 2026).
 
   Upper panel : all-electron CCSD density along the bond axis
@@ -135,7 +135,7 @@ for k in ("CFX", "CFXmix", "PBE", "SCAN"):
 # ---- CSV
 csv = f"{ROOT}/fig1_CO_{_basistag}.csv"
 with open(csv, "w") as f:
-    f.write(f"# Figure 1 | CO along the bond axis | basis={BASIS} | ref=CCSD relaxed, all-electron\n")
+    f.write(f"# Figure 2 | CO along the bond axis | basis={BASIS} | ref=CCSD relaxed, all-electron\n")
     f.write(f"# frame: bond midpoint at origin, C at z={-HALF:.5f}, O at z={+HALF:.5f} Bohr "
             f"(R={R_ANG} A = {R_BOHR:.5f} Bohr); rho in e/Bohr^3\n")
     f.write("z_bohr,rho_ccsd,relerr_cfx,relerr_cfxmix,relerr_pbe,relerr_scan\n")

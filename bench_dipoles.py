@@ -9,6 +9,10 @@ Dipole moments of the 28 diatomics of Roy, Cuierrier and Ernzerhof 2023 (J. Phys
             entries of Table 3 of Roy 2023 (0.185 / 0.109 D)
   MAE     : mean_i | |mu_DFT| - |mu_CCSD| |   (the signed error is also reported)
 
+The CF runs of the ten 2Pi radicals use the fixed occupation of pi_radicals.py, as in
+bench_density.py. The dipole moment does not depend on the orientation of the pi hole; the fixed
+occupation keeps the SCF from converging to a higher state (LiO at lambda = 0).
+
 Four modes. The CCSD reference and the PBE/SCAN check do not depend on the functional and are
 shipped in data/; the CF stream runs in its own process, so that JAX and the CCSD never hold
 memory at the same time:
@@ -25,12 +29,14 @@ Config via environment:
   CFBASIS  basis           (default aug-cc-pVTZ)
   CFLAMBD  variant         (0.0 = CFX (default), 0.2 = CFXmix)
   CFFROZEN "core" (default here) | "0" all-electron  -- CCSD core treatment
+  CFPIFIX  1 = fixed pi-hole occupation (default) | 0 = unconstrained
   CFMAXMEM PySCF max_memory in MB for the --gate and --cc streams (default 1800)
 """
 import sys, os, time, types, re
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
+import pi_radicals as PI
 
 BASIS  = os.environ.get("CFBASIS", "aug-cc-pVTZ")
 FROZEN = os.environ.get("CFFROZEN", "core")           # "0"=all-electron CCSD, "core"=frozen-core
@@ -59,7 +65,7 @@ ORDER = list(DIATOMICS.keys())
 import numpy as np
 
 
-def build_mol(MOL, verbose=3):
+def build_mol(MOL, verbose=3, **kw):
     """atom1 at the origin, atom2 at (0,0,R), as in bench_density.build_mol."""
     from pyscf import gto
     spin, R = DIATOMICS[MOL]
@@ -68,7 +74,7 @@ def build_mol(MOL, verbose=3):
     for el, count in re.findall(r'([A-Z][a-z]*)(\d*)', MOL):
         atom_list.extend([el] * (int(count) if count else 1))
     molecule = [[a, tuple(positions[i])] for i, a in enumerate(atom_list)]
-    return gto.M(atom=molecule, spin=spin, basis=BASIS, verbose=verbose), spin
+    return gto.M(atom=molecule, spin=spin, basis=BASIS, verbose=verbose, **kw), spin
 
 
 def dipole_debye(mol, dm):
@@ -310,7 +316,8 @@ if mode == "--cf":
 
 def run_cf(MOL):
     t0 = time.time()
-    mol, spin = build_mol(MOL)
+    mol, spin = build_mol(MOL, **PI.mol_kwargs(MOL))
+    occ = PI.b1_occupation(mol) if PI.is_fixed(MOL) else None
 
     def make_dft():
         if spin > 0:
@@ -318,12 +325,14 @@ def run_cf(MOL):
         else:
             m = RKS(mol); m.get_veff = types.MethodType(R_get_veff, m)
         m.max_cycle = 200; m.conv_tol = 1e-8
+        if occ:
+            m.irrep_nelec = occ
         return m
 
     def converge():
         """Open shells try quasi-second-order SCF first (DIIS tends to oscillate for these
         radicals); then a clean DIIS run, a level-shift + polish, and SOSCF as the last resort."""
-        if spin > 0:
+        if spin > 0 and not occ:                    # SOSCF would not keep a fixed occupation
             m = make_dft().newton(); m.max_cycle = 100; m.kernel()
             if m.converged:
                 return m, "newton"
@@ -335,6 +344,9 @@ def run_cf(MOL):
         dm = mf.make_rdm1(); mf.level_shift = 0.0; mf.damp = 0.0; mf.kernel(dm)
         if mf.converged:
             return mf, "stab+polish"
+        if occ:
+            dm = mf.make_rdm1(); m2 = make_dft(); m2.level_shift = 0.5; m2.kernel(dm)
+            return m2, "shift0.5"
         dm = mf.make_rdm1(); m2 = make_dft().newton(); m2.max_cycle = 100
         m2.kernel(dm0=dm)
         return m2, "newton(fallback)"

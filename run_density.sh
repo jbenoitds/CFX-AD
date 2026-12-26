@@ -9,10 +9,13 @@
 # DFT grid of each run. Resumable: molecules already in the CSV are skipped.
 #
 # Usage: bash run_density.sh [MOL ...]     # default: all 28, then the set MAE
+#        CFMETHOD=pbe0 bash run_density.sh  # PBEh instead of the CF functional (also pbe, scan)
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 . ./cell.env
 PY=${PY:-python}
+export CFMETHOD=${CFMETHOD:-cf}
+[ "$CFMETHOD" = "cf" ] || CELL_NAME="plain-PySCF $CFMETHOD"
 export CFBASIS=${CFBASIS:-aug-cc-pVTZ}
 export CFFROZEN=${CFFROZEN:-core}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}

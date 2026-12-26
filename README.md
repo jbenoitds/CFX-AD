@@ -44,22 +44,38 @@ use another interpreter.
 | script | driver | paper |
 |---|---|---|
 | `run_energies.sh` | `bench_energies.py` | atomic energies (18 atoms) and atomization energies (19 molecules), cc-pVTZ |
-| `run_density.sh` | `bench_density.py` | density errors of 28 diatomics, aug-cc-pVTZ, CCSD reference |
+| `run_density.sh` | `bench_density.py` | density errors of 28 diatomics, aug-cc-pVTZ, CCSD reference (CF, PBE, PBEh, SCAN) |
 | `run_dipoles.sh` | `bench_dipoles.py` | dipole moments of the same 28 diatomics |
-| `run_bh76.sh` | `bench_barriers.py`, `bh76_lib.py` | BH76 barrier heights, cc-pVTZ |
-| `run_fig1_co.sh` | `fig1_CO.py` | Figure 1, the CO density along the bond axis |
+| `run_bh76.sh` | `bench_barriers.py`, `bench_barriers_mom.py`, `bh76_lib.py` | BH76 barrier heights, cc-pVTZ |
+| `run_fig1_co.sh` | `fig1_CO.py` | Figure 2, the CO density along the bond axis |
 
 **Data** (`data/`): BH76 geometries, references and charges/multiplicities from GMTKN55; the
 CCSD and PBE/SCAN dipole references of the 28 diatomics; the PBE/SCAN/CCSD densities of CO along
-the bond axis. The BH76 geometries are kept in a tarball because two species names differ only
-by case (`C2H5`, `c2h5`); `bh76_lib.py` reads them from it directly.
+the bond axis; the starting orbitals of the BH76 species listed below. The BH76 geometries are kept
+in a tarball because two species names differ only by case (`C2H5`, `c2h5`); `bh76_lib.py` reads
+them from it directly.
+
+**Open-shell cases that need a fixed occupation**
+
+- *Ten ²Π radicals of the diatomic set* (OH, LiO, NO, CF, FO, PO, HS, NS, SF, ClO). The unpaired π
+  electron may lie in any plane containing the bond, and the density error depends on the angle
+  between the CF and CCSD choices. `pi_radicals.py` puts both in the B1 component of C2v, as in the
+  paper. `CFPIFIX=0` removes the constraint; the resulting average is then not well defined.
+- *Seven BH76 species* (CFX: RKT04, RKT07, RKT09, RKT10, RKT17, RKT19, ch3fclts; CFXmix: RKT04, RKT07,
+  RKT10, RKT17). `bench_barriers_mom.py` starts from the occupied orbitals of the converged solution
+  (`data/bh76_start_orbitals.npz`) and keeps the occupation with the maximum overlap method.
+  Convergence shows that the solution is stationary for that occupation, not that it is the lowest
+  one. `run_bh76.sh` runs these species first.
 
 ## Use
 
 ```bash
 bash run_energies.sh                 # CFX
 CFLAMBD=0.2 bash run_energies.sh     # CFXmix
+CFMETHOD=pbe0 bash run_density.sh    # PBEh densities; also pbe and scan
 ```
+
+`CFMETHOD` works the same way for `run_bh76.sh`; the default is the CF functional.
 
 Every driver is resumable: rows already in its CSV are skipped, so a run that stops can simply be
 started again. Results are written next to the scripts.

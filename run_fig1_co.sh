@@ -1,5 +1,5 @@
 #!/bin/bash
-# Figure 1: the CO molecule along the bond axis (CCSD density; relative density error of CFX and
+# Figure 2: the CO molecule along the bond axis (CCSD density; relative density error of CFX and
 # of CFXmix, each with PBE and SCAN). See fig1_CO.py for the grid and the frame.
 #
 # data/fig1_CO_ref_augccpvtz.npz (PBE, SCAN and all-electron CCSD on the line) is shipped, so the

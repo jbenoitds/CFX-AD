@@ -14,6 +14,9 @@
 # from the CSV and run again. The largest species took 2-5 h at cc-pVTZ on the laptop used for the
 # paper, so the default limit is 6 h.
 #
+# The few open-shell species that need explicit occupation control are run first, by
+# bench_barriers_mom.py, from the starting orbitals in data/ (CFX and CFXmix, cc-pVTZ).
+#
 # Usage: bash run_bh76.sh              # run/resume the set
 #        bash run_bh76.sh --report     # build the barrier report from the CSV
 #        bash run_bh76.sh --gate       # plain-PySCF PBE instead of the CF functional
@@ -42,6 +45,13 @@ PREV_VICTIM=""
 echo "===== BH76 start $(date '+%F %T') ====="
 echo "      $CELL_NAME | basis=$CFBASIS | limit=${CFSPECSEC}s/species | restart every $CFMAXSPEC"
 echo "      -> $CSV"
+
+if [ "$CFMETHOD" = "cf" ] && [ "$_basistag" = "ccpvtz" ] && [ -z "${CFGRID:-}" ]; then
+  for SP in $($PY bench_barriers_mom.py --list); do
+    $PY -u bench_barriers_mom.py "$SP" || $PY -u bench_barriers_mom.py "$SP" || {
+      echo "===== $SP failed twice in bench_barriers_mom.py -- stopping; run again to retry ====="; exit 1; }
+  done
+fi
 
 for PASS in $(seq 1 400); do
   BEFORE=$(grep -vc '^#\|^species' "$CSV" 2>/dev/null || echo 0)

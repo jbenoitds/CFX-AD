@@ -1,23 +1,28 @@
 """
 Density accuracy on the 28 diatomics of Roy, Cuierrier and Ernzerhof 2023 (J. Phys. Chem. A
 127, 2026), Table 3, following their protocol:
-  - rho_DFT : self-consistent density of the CF functional (get_veff hook);
+  - rho_DFT : self-consistent density of the CF functional (get_veff hook), or of PBE, PBEh or SCAN
+    from plain PySCF (CFMETHOD);
   - rho_CCSD: CCSD relaxed density (solve_lambda + make_rdm1, ao_repr);
   - metric (their Eq. 15):  error_i = (1/Ne_i) * INT |rho_DFT - rho_CCSD| d3r,
-    on the DFT integration grid; the set MAE = mean_i error_i.
+    on the DFT integration grid; the set MAE = mean_i error_i;
+  - in the ten 2Pi radicals both densities have the pi hole in the B1 component of C2v, so that
+    the error does not depend on an arbitrary orientation (see pi_radicals.py).
 
 Config via environment:
+  CFMETHOD cf (default) | pbe | pbe0 | scan   (pbe0 = PBEh)
   CFBASIS  basis set          (default aug-cc-pVTZ)
-  CFLAMBD  functional variant (0.0 = CFX (default), 0.2 = CFXmix)
+  CFLAMBD  functional variant (0.0 = CFX (default), 0.2 = CFXmix); ignored unless CFMETHOD=cf
   CFFROZEN CCSD core          ("core" frozen-core (default) | "0" all-electron)
-Output: density_results_<basistag>_lambd<L>.csv  (one row per molecule, resumable)
+  CFPIFIX  1 = fixed pi-hole orientation (default) | 0 = unconstrained, separate CSV
+Output: density_results_<basistag>_lambd<L>.csv, or ..._<method>.csv  (one row per molecule, resumable)
 
 Two stages per molecule, in separate processes, so that JAX and the CCSD never hold memory
 at the same time: the DFT stage writes its density matrix to an npz and exits, and the CCSD
 stage never imports JAX.
 
 Usage (run_density.sh runs these two per molecule, then --mae once):
-  python -u bench_density.py --dft <MOL>   # stage 1: CF SCF density -> stage_dft_<tag>_<MOL>.npz
+  python -u bench_density.py --dft <MOL>   # stage 1: SCF density -> stage_dft_<tag>_<MOL>.npz
   python -u bench_density.py --cc  <MOL>   # stage 2: CCSD + Eq. 15  -> append CSV row
   python -u bench_density.py --mae          # set MAE over the CSV
 """
@@ -25,11 +30,14 @@ import sys, os, time, types, re
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
+import pi_radicals as PI
 BASIS  = os.environ.get("CFBASIS", "aug-cc-pVTZ")
 FROZEN = os.environ.get("CFFROZEN", "core")           # "0"=all-electron CCSD, "core"=frozen-core
 LAMBD  = float(os.environ.get("CFLAMBD", "0.0"))      # 0.0=CFX, 0.2=CFXmix
-_variant = "CFX" if LAMBD == 0.0 else ("CFXmix" if LAMBD == 0.2 else f"lambda={LAMBD}")
-_tag   = BASIS.lower().replace("-", "").replace(".", "") + f"_lambd{LAMBD}"
+METHOD = os.environ.get("CFMETHOD", "cf").lower()
+_variant = (("CFX" if LAMBD == 0.0 else ("CFXmix" if LAMBD == 0.2 else f"lambda={LAMBD}"))
+            if METHOD == "cf" else METHOD.upper())
+_tag   = BASIS.lower().replace("-", "").replace(".", "") + (f"_lambd{LAMBD}" if METHOD == "cf" else f"_{METHOD}") + ("" if PI.FIX else "_freepi")
 OUT    = f"{ROOT}/density_results_{_tag}.csv"
 
 # 28-molecule diatomic set (Roy 2023): name -> (spin=2S, bond length / Angstrom)
@@ -51,8 +59,10 @@ def _stage_path(MOL):
 def _ensure_header():
     if not os.path.exists(OUT):
         with open(OUT, "a") as f:
-            f.write(f"# DENSITIES | basis={BASIS} | LAMBD={LAMBD} ({_variant}) | "
-                    f"ref=CCSD relaxed (solve_lambda, frozen={FROZEN}) | metric=Eq.15 (1/Ne)*INT|drho| on DFT grid\n")
+            f.write(f"# DENSITIES | basis={BASIS} | "
+                    + (f"LAMBD={LAMBD} ({_variant})" if METHOD == "cf" else f"method={METHOD}") + " | "
+                    f"ref=CCSD relaxed (solve_lambda, frozen={FROZEN}) | metric=Eq.15 (1/Ne)*INT|drho| on DFT grid | "
+                    f"2Pi radicals: {'hole in B1 (C2v)' if PI.FIX else 'unconstrained'}\n")
             f.write("molecule,spin,nelec,density_error,dft_converged,cc_converged,secs\n")
 
 
@@ -91,7 +101,7 @@ def build_mol(MOL):
     for el, count in re.findall(r'([A-Z][a-z]*)(\d*)', MOL):
         atom_list.extend([el] * (int(count) if count else 1))
     molecule = [[a, tuple(positions[i])] for i, a in enumerate(atom_list)]
-    return gto.M(atom=molecule, spin=spin, basis=BASIS, verbose=3), spin
+    return gto.M(atom=molecule, spin=spin, basis=BASIS, verbose=3, **PI.mol_kwargs(MOL)), spin
 
 
 # ----------------------------- arg parsing -----------------------------
@@ -106,27 +116,32 @@ if MOL not in DIATOMICS:
 
 import numpy as np
 
-# ============================ STAGE 1: DFT (JAX) ============================
+# =================== STAGE 1: DFT (JAX for the CF functional only) ===================
 if mode == "--dft":
     _ensure_header()
     if MOL in _done_set():
         print(f"[{MOL}] already in CSV; skip DFT stage.", flush=True); sys.exit(0)
-    from jax import config
-    config.update("jax_enable_x64", True)
-    import CFXm_jax
-    CFXm_jax.LAMBD = LAMBD          # must be set before the first traced call
+    if METHOD == "cf":
+        from jax import config
+        config.update("jax_enable_x64", True)
+        import CFXm_jax
+        CFXm_jax.LAMBD = LAMBD          # must be set before the first traced call
+        from get_veff import U_get_veff, R_get_veff
     from pyscf.dft import UKS, RKS
-    from get_veff import U_get_veff, R_get_veff
 
     t0 = time.time()
     mol, spin = build_mol(MOL)
+    occ = PI.b1_occupation(mol) if PI.is_fixed(MOL) else None
 
     def make_dft():
-        if spin > 0:
-            m = UKS(mol); m.get_veff = types.MethodType(U_get_veff, m)
+        m = UKS(mol) if spin > 0 else RKS(mol)
+        if METHOD == "cf":
+            m.get_veff = types.MethodType(U_get_veff if spin > 0 else R_get_veff, m)
         else:
-            m = RKS(mol); m.get_veff = types.MethodType(R_get_veff, m)
+            m.xc = METHOD
         m.max_cycle = 200; m.conv_tol = 1e-8
+        if occ:
+            m.irrep_nelec = occ
         return m
 
     def converge(mf):
@@ -137,6 +152,9 @@ if mode == "--dft":
         dm = mf.make_rdm1(); mf.level_shift = 0.0; mf.damp = 0.0; mf.kernel(dm)
         if mf.converged:
             return mf, "stab+polish"
+        if occ:                                     # SOSCF would not keep the occupation
+            dm = mf.make_rdm1(); m2 = make_dft(); m2.level_shift = 0.5; m2.kernel(dm)
+            return m2, "shift0.5"
         dm = mf.make_rdm1(); m2 = make_dft().newton(); m2.max_cycle = 100
         m2.kernel(dm0=dm)
         return m2, "newton"
@@ -176,7 +194,10 @@ if mode == "--cc":
             raise RuntimeError("no valid DFT density from stage 1")
         # CCSD relaxed-density reference (max_memory in MB; lower it on a small machine)
         mf_hf = mol.UHF() if spin > 0 else mol.RHF()
-        mf_hf.conv_tol = 1e-9; mf_hf.max_memory = 2600; mf_hf.run()
+        mf_hf.conv_tol = 1e-9; mf_hf.max_memory = 2600
+        if PI.is_fixed(MOL):
+            mf_hf.irrep_nelec = PI.b1_occupation(mol)
+        mf_hf.run()
         ncore = 0
         if FROZEN == "core":
             from pyscf.data.elements import chemcore
