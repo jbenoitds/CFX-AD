@@ -43,17 +43,40 @@ use another interpreter.
 
 | script | driver | paper |
 |---|---|---|
-| `run_energies.sh` | `bench_energies.py` | atomic energies (18 atoms) and atomization energies (19 molecules), cc-pVTZ |
-| `run_density.sh` | `bench_density.py` | density errors of 28 diatomics, aug-cc-pVTZ, CCSD reference (CF, PBE, PBEh, SCAN) |
-| `run_dipoles.sh` | `bench_dipoles.py` | dipole moments of the same 28 diatomics |
-| `run_bh76.sh` | `bench_barriers.py`, `bench_barriers_mom.py`, `bh76_lib.py` | BH76 barrier heights, cc-pVTZ |
+| `run_energies.sh` | `bench_energies.py` | Tables 2 and 3: atomic energies (18 atoms) and atomization energies (19 molecules), cc-pVTZ (CF, PBE, PBEh, SCAN) |
+| `run_density.sh` | `bench_density.py` | Table 4: density errors of 28 diatomics, aug-cc-pVTZ, CCSD reference (CF, PBE, PBEh, SCAN) |
+| `run_dipoles.sh` | `bench_dipoles.py` | Table 4: dipole moments of the same 28 diatomics |
+| `run_bh76.sh` | `bench_barriers.py`, `bench_barriers_mom.py`, `bh76_lib.py` | Table 4: BH76 barrier heights, cc-pVTZ |
 | `run_fig1_co.sh` | `fig1_CO.py` | Figure 2, the CO density along the bond axis |
+| | `bench_diagnostics.py` | Table 5 (λ scan, normalization of the exchange hole) and Tables S1–S3 (⟨S²⟩) |
+| | `bench_timing.py` | Table S4: SCF cycles, wall time and compilation time |
+| | `bench_exactE.py` | Table S5: the fit for E against the numerical solution of its defining condition |
+| | `bench_pbe_orbitals.py` | Table S6: atomization energies on PBE orbitals |
+| | `check_derivatives.py` | automatic derivatives against finite differences, B and H2O |
 
 **Data** (`data/`): BH76 geometries, references and charges/multiplicities from GMTKN55; the
 CCSD and PBE/SCAN dipole references of the 28 diatomics; the PBE/SCAN/CCSD densities of CO along
 the bond axis; the starting orbitals of the BH76 species listed below. The BH76 geometries are kept
 in a tarball because two species names differ only by case (`C2H5`, `c2h5`); `bh76_lib.py` reads
 them from it directly.
+
+The `paper_*.csv` files hold the calculated numbers behind the tables and Figure 2; each starts with a
+line describing its content. `make_paper_tables.py` rebuilds the tables from them without running any
+calculation:
+
+| file in `data/` | used in |
+|---|---|
+| `paper_energies_cf_lambda0.00.csv` … `0.30.csv` | Tables 2, 3, 5, S1 |
+| `paper_energies_pbe_pbeh.csv` | Table 3 (PBE, PBEh) |
+| `paper_bh76_cf_lambda0.00.csv`, `0.20.csv`, `paper_bh76_pbe_pbeh_scan.csv` | Table 4 (BH76) |
+| `paper_densities_dipoles.csv` | Table 4 (CF densities and dipoles) |
+| `paper_figure2_CO_curves.csv` | Figure 2 |
+| `paper_spin_bh76.csv`, `paper_spin_diatomics.csv` | Tables S2, S3 |
+| `paper_timing.csv` | Table S4 |
+| `paper_energies_cf_exactE_lambda0.00.csv`, `0.20.csv` | Table S5 |
+| `paper_energies_pbe_orbitals.csv` | Table S6 |
+| `paper_derivatives.csv.gz` | finite-difference test of the derivatives (B and H2O, λ = 0 and 0.2) |
+| `paper_bh76_pbe_def2qzvp.csv` | PBE/def2-QZVP check of the 76 barriers against GMTKN55 |
 
 **Open-shell cases that need a fixed occupation**
 
@@ -73,9 +96,10 @@ them from it directly.
 bash run_energies.sh                 # CFX
 CFLAMBD=0.2 bash run_energies.sh     # CFXmix
 CFMETHOD=pbe0 bash run_density.sh    # PBEh densities; also pbe and scan
+python make_paper_tables.py          # the tables, from the numbers in data/
 ```
 
-`CFMETHOD` works the same way for `run_bh76.sh`; the default is the CF functional.
+`CFMETHOD` works the same way for `run_bh76.sh` and `run_energies.sh`; the default is the CF functional.
 
 Every driver is resumable: rows already in its CSV are skipped, so a run that stops can simply be
 started again. Results are written next to the scripts.

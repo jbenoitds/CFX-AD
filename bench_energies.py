@@ -9,10 +9,11 @@ Atomic energies and atomization energies, as in Roy, Cuierrier and Ernzerhof 202
     single-bonded MAE / multiple-bonded MAE / TMAE.
 
 Config via environment:
+  CFMETHOD cf (default) | pbe | pbe0 | scan   (pbe0 = PBEh, plain PySCF)
   CFBASIS  basis set          (default cc-pVTZ)
-  CFLAMBD  functional variant (0.0 = CFX (default), 0.2 = CFXmix)
+  CFLAMBD  functional variant (0.0 = CFX (default), 0.2 = CFXmix); ignored unless CFMETHOD=cf
   CFGRID   grid level         (unset = PySCF default 3)
-Output: energies_<basistag>_lambd<L>.csv  (one row per system, resumable)
+Output: energies_<basistag>_lambd<L>.csv, or ..._<method>.csv  (one row per system, resumable)
 
 Usage:
   python -u bench_energies.py --all            # run every atom + molecule (resumable)
@@ -28,10 +29,13 @@ os.chdir(ROOT)
 BASIS  = os.environ.get("CFBASIS", "cc-pVTZ")
 LAMBD  = float(os.environ.get("CFLAMBD", "0.0"))
 GRID   = os.environ.get("CFGRID", "")
-_variant  = "CFX" if LAMBD == 0.0 else ("CFXmix" if LAMBD == 0.2 else f"lambda={LAMBD}")
+METHOD = os.environ.get("CFMETHOD", "cf").lower()
+_variant  = (("CFX" if LAMBD == 0.0 else ("CFXmix" if LAMBD == 0.2 else f"lambda={LAMBD}"))
+             if METHOD == "cf" else METHOD.upper())
+_mtag     = f"lambd{LAMBD}" if METHOD == "cf" else METHOD
 _basistag = BASIS.lower().replace("-", "").replace(".", "")
 _gtag     = f"_grid{GRID}" if GRID else ""
-OUT    = f"{ROOT}/energies_{_basistag}_lambd{LAMBD}{_gtag}.csv"
+OUT    = f"{ROOT}/energies_{_basistag}_{_mtag}{_gtag}.csv"
 HARTREE2KCAL = 627.5
 
 # ------------------------------------------------------------------ systems
@@ -90,7 +94,7 @@ EXACT_ATOM = {"H":-0.500000,"He":-2.903724,"Li":-7.478060,"Be":-14.667356,"B":-2
 def _ensure_header():
     if not os.path.exists(OUT):
         with open(OUT, "a") as f:
-            f.write(f"# ENERGIES | basis={BASIS} | LAMBD={LAMBD} ({_variant}) | "
+            f.write(f"# ENERGIES | basis={BASIS} | {_mtag} ({_variant}) | "
                     f"grid={GRID or 'default(3)'} | AE=(sum E_atoms - E_mol)*{HARTREE2KCAL}\n")
             f.write("system,kind,spin,E_tot_Ha,converged,how,secs\n")
 
@@ -111,7 +115,7 @@ def report():
     E = _done()
     lines = []
     A = lines.append
-    A(f"# Energy benchmark -- basis={BASIS}  LAMBD={LAMBD} ({_variant})  grid={GRID or 'default(3)'}")
+    A(f"# Energy benchmark -- basis={BASIS}  {_mtag} ({_variant})  grid={GRID or 'default(3)'}")
     A("")
     A("## Atomic total energies (Hartree)")
     A("| atom | E_tot (this work) | exact non-rel. ref | error |")
@@ -159,7 +163,7 @@ def report():
     A(f"- **MAE multiple-bonded group ({n2}/10) = {m2:.1f} kcal/mol**")
     A(f"- **TMAE all ({nt}/19)                = {mt:.1f} kcal/mol**")
     txt = "\n".join(lines)
-    path = f"{ROOT}/energy_report_{_basistag}_lambd{LAMBD}{_gtag}.md"
+    path = f"{ROOT}/energy_report_{_basistag}_{_mtag}{_gtag}.md"
     open(path, "w").write(txt + "\n")
     print(txt)
     print(f"\n[report written] {path}", flush=True)
@@ -173,20 +177,22 @@ if mode == "--report":
 # ------------------------------------------------------------------ compute
 _ensure_header()
 import numpy as onp
-from jax import config
-config.update("jax_enable_x64", True)
-import CFXm_jax
-CFXm_jax.LAMBD = LAMBD          # must be set before the first traced call
+if METHOD == "cf":
+    from jax import config
+    config.update("jax_enable_x64", True)
+    import CFXm_jax
+    CFXm_jax.LAMBD = LAMBD          # must be set before the first traced call
+    from get_veff import U_get_veff, R_get_veff
 from pyscf import gto
 from pyscf.dft import UKS, RKS
-from get_veff import U_get_veff, R_get_veff
 
 
 def make_mf(mol, spin):
-    if spin > 0:
-        m = UKS(mol); m.get_veff = types.MethodType(U_get_veff, m)
+    m = UKS(mol) if spin > 0 else RKS(mol)
+    if METHOD == "cf":
+        m.get_veff = types.MethodType(U_get_veff if spin > 0 else R_get_veff, m)
     else:
-        m = RKS(mol); m.get_veff = types.MethodType(R_get_veff, m)
+        m.xc = METHOD
     m.max_cycle = 100; m.conv_tol = 1e-9; m.diis_space = 8
     if GRID:
         m.grids.level = int(GRID)
@@ -234,7 +240,7 @@ if not targets:
     sys.exit(f"unknown system {sys.argv[2] if len(sys.argv)>2 else ''}")
 
 done = _done()
-print(f"[bench_energies] basis={BASIS} LAMBD={LAMBD} ({_variant}) grid={GRID or 'default'} "
+print(f"[bench_energies] basis={BASIS} {_mtag} ({_variant}) grid={GRID or 'default'} "
       f"-> {OUT}\n  {len(done)} already done, {len(targets)} targets", flush=True)
 
 for name, kind, spin, spec in targets:

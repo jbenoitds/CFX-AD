@@ -10,15 +10,19 @@
 #
 # Override the defaults on the command line, e.g.
 #         CFLAMBD=0.2 CFBASIS=aug-cc-pVTZ bash run_energies.sh
+#         CFMETHOD=pbe0 bash run_energies.sh      # PBEh instead of the CF functional (also pbe, scan)
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 . ./cell.env
 PY=${PY:-python}
+export CFMETHOD=${CFMETHOD:-cf}
+[ "$CFMETHOD" = "cf" ] || CELL_NAME="plain-PySCF $CFMETHOD"
 export CFBASIS=${CFBASIS:-cc-pVTZ}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
 
 _basistag=$(echo "$CFBASIS" | tr 'A-Z' 'a-z' | tr -d '.-')
-CSV="energies_${_basistag}_lambd${CFLAMBD}.csv"
+if [ "$CFMETHOD" = "cf" ]; then _mtag="lambd${CFLAMBD}"; else _mtag="$CFMETHOD"; fi
+CSV="energies_${_basistag}_${_mtag}.csv"
 LOG="logs/$(basename "${CSV%.csv}").log"
 mkdir -p logs
 
